@@ -3381,11 +3381,6 @@ function App() {
 
                   {/* Wind Gauge & CAPE History Chart */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-3">
-                    <WindGauge
-                      windSpeed={telemetry?.windSpeed ?? windyPointTelemetry?.wind}
-                      windGust={telemetry?.windGust ?? windyPointTelemetry?.gust}
-                      {...({ windDirection: telemetry?.windDirection } as any)}
-                    />
                     <div className="flex flex-col gap-2">
                       <WindGauge
                         windSpeed={telemetry?.windSpeed}
