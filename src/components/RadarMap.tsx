@@ -81,6 +81,7 @@ function projectCoordinates(lat: number, lon: number, bearing: number, distanceM
 interface RadarMapProps {
   userLat: number;
   userLon: number;
+  focusTarget?: { lat: number; lon: number; requestId: number } | null;
   assets: LocationAsset[];
   alerts: NWSAlert[];
   activeThreats?: NWSAlert[];
@@ -106,6 +107,7 @@ declare global {
 export default function RadarMap({
   userLat,
   userLon,
+  focusTarget,
   assets,
   alerts,
   activeThreats,
@@ -143,6 +145,7 @@ export default function RadarMap({
   const assetMarkersRef = useRef<any[]>([]);
   const alertMarkersRef = useRef<any[]>([]);
   const lastSetCoordinatesRef = useRef<{ lat: number; lon: number } | null>(null);
+  const pendingFocusTargetRef = useRef<{ lat: number; lon: number; requestId: number } | null>(null);
 
   const {
     notification: failsafeNotification,
@@ -220,6 +223,7 @@ export default function RadarMap({
         `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(
           addressSearchQuery
         )}`
+        , { cache: 'no-store' }
       );
       const data = await response.json();
       if (data && data.length > 0) {
@@ -381,6 +385,12 @@ export default function RadarMap({
         windyMapRef.current = map;
         windyStoreRef.current = store;
 
+        if (pendingFocusTargetRef.current) {
+          const target = pendingFocusTargetRef.current;
+          map.setView([target.lat, target.lon], Math.max(map.getZoom?.() || 8, 8));
+          pendingFocusTargetRef.current = null;
+        }
+
         // Sync initial map overlay mode
         store.set('overlay', mapMode);
 
@@ -451,6 +461,11 @@ export default function RadarMap({
         
         fallbackMapRef.current = fMap;
         windyMapRef.current = fMap;
+        if (pendingFocusTargetRef.current) {
+          const target = pendingFocusTargetRef.current;
+          fMap.setView([target.lat, target.lon], Math.max(fMap.getZoom?.() || 8, 8));
+          pendingFocusTargetRef.current = null;
+        }
         lastSetCoordinatesRef.current = { lat: userLat, lon: userLon };
 
         // ResizeObserver to dynamically trigger map size invalidation
@@ -690,6 +705,22 @@ export default function RadarMap({
       }
     };
   }, [initError, mapMode, rotationPins, alerts, zoomLevel]);
+
+  // Pan the Windy Map if the top-level user coordinates change (e.g. from the main search bar)
+  useEffect(() => {
+    if (!focusTarget) return;
+    const map = windyMapRef.current;
+    if (!map) {
+      pendingFocusTargetRef.current = focusTarget;
+      return;
+    }
+    try {
+      map.setView([focusTarget.lat, focusTarget.lon], Math.max(map.getZoom?.() || 8, 8));
+      pendingFocusTargetRef.current = null;
+    } catch (error) {
+      console.warn('Unable to focus the map on the selected storm:', error);
+    }
+  }, [focusTarget]);
 
   // Pan the Windy Map if the top-level user coordinates change (e.g. from the main search bar)
   useEffect(() => {

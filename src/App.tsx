@@ -43,12 +43,22 @@ import {
 import ThreatCard from './components/ThreatCard';
 import WindGauge from './components/WindGauge';
 import type { ResolvedAlert } from './components/AlertHistory';
+import { createStormCapture, selectNearestAirportStation } from './utils/stormCapture.mjs';
+import type { StormCaptureApi } from './utils/stormCapture.mjs';
 import React, { Suspense } from 'react';
 
 const GeolocationModal = React.lazy(() => import('./components/GeolocationModal'));
 const RadarMap = React.lazy(() => import('./components/RadarMap'));
 const AlertHistory = React.lazy(() => import('./components/AlertHistory'));
 const CapeHistoryChart = React.lazy(() => import('./components/CapeHistoryChart'));
+
+declare global {
+  interface Window {
+    daisyStormCapture?: StormCaptureApi;
+  }
+}
+
+const stormCapture = createStormCapture();
 
 // Lucide Icons (Never use Emojis!)
 import {
@@ -422,6 +432,16 @@ function App() {
   const [discussions, setDiscussions] = useState<MesoscaleDiscussion[]>([]);
   const [rawApiDiscussions, setRawApiDiscussions] = useState<MesoscaleDiscussion[]>([]);
   const resolvedStationsRef = useRef<Record<string, string>>({});
+  const resolvedStormStationsRef = useRef<Record<string, {
+    stationId: string;
+    stationName: string;
+    stationType: 'airport_station' | 'nearest_nws_station_fallback';
+    lat: number;
+    lon: number;
+    resolvedAt: number;
+  }>>({});
+  const stormStationPressureRef = useRef<Record<string, { timestamp: string; pressureInHg: number }>>({});
+  const stormStationRequestsRef = useRef<Set<string>>(new Set());
   const [telemetry, setTelemetry] = useState<TelemetryConditions | null>(null);
   const [soundingMetrics, setSoundingMetrics] = useState<ConvectiveSoundingMetrics | null>(null);
   const [windyPointTelemetry, setWindyPointTelemetry] = useState<{
@@ -441,6 +461,7 @@ function App() {
 
   const [currentLat, setCurrentLat] = useState<number>(29.5958);
   const [currentLon, setCurrentLon] = useState<number>(-90.7195);
+  const [mapFocusTarget, setMapFocusTarget] = useState<{ lat: number; lon: number; requestId: number } | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searching, setSearching] = useState<boolean>(false);
   
@@ -610,11 +631,231 @@ function App() {
 
   // Potential rotation pins state derived from active alerts
   const [rotationPins, setRotationPins] = useState<RotationPin[]>([]);
+  const latestAlertsForCaptureRef = useRef<NWSAlert[]>(alerts);
+  const latestRotationPinsRef = useRef<RotationPin[]>(rotationPins);
+  const latestDiscussionsForCaptureRef = useRef<MesoscaleDiscussion[]>(discussions);
+  latestAlertsForCaptureRef.current = alerts;
+  latestRotationPinsRef.current = rotationPins;
+  latestDiscussionsForCaptureRef.current = discussions;
 
   // Keep rotationPins synchronized with active alerts
   useEffect(() => {
     setRotationPins(translateAlertsToRotationPins(alerts));
   }, [alerts]);
+
+  useEffect(() => {
+    window.daisyStormCapture = stormCapture;
+    return () => {
+      if (window.daisyStormCapture === stormCapture) {
+        delete window.daisyStormCapture;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!armed) return;
+
+    let cancelled = false;
+    const weatherGovHeaders = {
+      'User-Agent': '(DAISY Storm Tracker App, cerberus@c0dejunky.com)',
+    };
+    const latestValue = (value: any): number | undefined => {
+      const numericValue = value?.value;
+      return typeof numericValue === 'number' && Number.isFinite(numericValue)
+        ? numericValue
+        : undefined;
+    };
+    const cToF = (value: any): number | undefined => {
+      const celsius = latestValue(value);
+      return celsius === undefined ? undefined : Number(((celsius * 9) / 5 + 32).toFixed(1));
+    };
+    const mpsToMph = (value: any): number | undefined => {
+      const metersPerSecond = latestValue(value);
+      return metersPerSecond === undefined ? undefined : Number((metersPerSecond * 2.23694).toFixed(1));
+    };
+    const paToInHg = (value: any): number | undefined => {
+      const pascals = latestValue(value);
+      return pascals === undefined ? undefined : Number((pascals * 0.0002953).toFixed(2));
+    };
+
+    const capturePin = async (pin: RotationPin) => {
+      if (cancelled || stormStationRequestsRef.current.has(pin.alertId)) return;
+      stormStationRequestsRef.current.add(pin.alertId);
+      const alert = latestAlertsForCaptureRef.current.find((item) => item.id === pin.alertId);
+      if (!alert) {
+        stormStationRequestsRef.current.delete(pin.alertId);
+        return;
+      }
+      const stormLat = alert.stormCoreLat ?? pin.lat;
+      const stormLon = alert.stormCoreLon ?? pin.lon;
+      const matchedMcds = latestDiscussionsForCaptureRef.current
+        .filter((discussion) => isPointInParsedPolygon(stormLat, stormLon, discussion.coordinates || []))
+        .sort((a, b) => b.probability - a.probability || b.issuanceTime.localeCompare(a.issuanceTime));
+      const correlatedMcd = matchedMcds[0];
+      const mcdRecord = {
+        correlatedMcdNumber: correlatedMcd?.number || '',
+        mcdWatchProbabilityPct: correlatedMcd?.probability ?? '',
+        mcdConcerning: correlatedMcd?.concerning || '',
+        mcdAreasAffected: correlatedMcd?.areasAffected || '',
+        mcdCentroidLat: correlatedMcd?.centroid?.lat ?? '',
+        mcdCentroidLon: correlatedMcd?.centroid?.lon ?? '',
+        mcdPeakTornadoIntensity: correlatedMcd?.peakTornadoIntensity || '',
+        mcdPeakWindGust: correlatedMcd?.peakWindGust || '',
+        mcdPeakHailSize: correlatedMcd?.peakHailSize || '',
+        mcdTargetedWfos: correlatedMcd?.wfoList?.join('; ') || '',
+        overlappingMcdCount: matchedMcds.length,
+      };
+
+      try {
+        // Use the exact NWS Doppler fix when present; the mapped pin remains the fallback.
+        let station: typeof resolvedStormStationsRef.current[string] | undefined =
+          resolvedStormStationsRef.current[pin.alertId];
+        if (station && (getDistance(stormLat, stormLon, station.lat, station.lon) > 20 ||
+            Date.now() - station.resolvedAt > 30 * 60 * 1000)) {
+          station = undefined;
+        }
+
+        if (!station) {
+          const pointUrl = `https://api.weather.gov/points/${stormLat.toFixed(4)},${stormLon.toFixed(4)}`;
+          const pointResponse = await fetch(pointUrl, {
+            headers: weatherGovHeaders,
+            cache: 'no-store',
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!pointResponse.ok) throw new Error(`NWS point lookup returned HTTP ${pointResponse.status}`);
+          const pointData = await pointResponse.json();
+          const stationsUrl = pointData.properties?.observationStations;
+          if (!stationsUrl) throw new Error('NWS point response did not include observation stations');
+
+          const stationsResponse = await fetch(stationsUrl, {
+            headers: weatherGovHeaders,
+            cache: 'no-store',
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!stationsResponse.ok) throw new Error(`NWS station lookup returned HTTP ${stationsResponse.status}`);
+          const stationsData = await stationsResponse.json();
+          const selectedStation = selectNearestAirportStation(stationsData.features || []);
+          if (!selectedStation) throw new Error('NWS station lookup returned no nearby station');
+          station = { ...selectedStation, lat: stormLat, lon: stormLon, resolvedAt: Date.now() };
+          resolvedStormStationsRef.current[pin.alertId] = station;
+        }
+
+        const observationUrl = `https://api.weather.gov/stations/${station.stationId}/observations/latest`;
+        let observation: any = null;
+        let observationError = '';
+        try {
+          const observationResponse = await fetch(observationUrl, {
+            headers: weatherGovHeaders,
+            cache: 'no-store',
+            signal: AbortSignal.timeout(8000),
+          });
+          if (observationResponse.ok) {
+            observation = (await observationResponse.json()).properties || null;
+          } else {
+            observationError = `NWS observation returned HTTP ${observationResponse.status}`;
+          }
+        } catch (error) {
+          console.warn('[Storm Capture] Airport observation unavailable', error);
+          observationError = error instanceof Error ? error.message : String(error);
+        }
+
+        if (cancelled) return;
+        const pressureInHg = paToInHg(observation?.barometricPressure);
+        const observationTimestamp = observation?.timestamp || '';
+        let pressureDeltaPreviousSampleInHg: number | undefined;
+        const previousPressure = stormStationPressureRef.current[station.stationId];
+        if (pressureInHg !== undefined && observationTimestamp && previousPressure &&
+            previousPressure.timestamp !== observationTimestamp) {
+          pressureDeltaPreviousSampleInHg = Number((pressureInHg - previousPressure.pressureInHg).toFixed(2));
+        }
+        if (pressureInHg !== undefined && observationTimestamp) {
+          stormStationPressureRef.current[station.stationId] = {
+            timestamp: observationTimestamp,
+            pressureInHg,
+          };
+        }
+
+        stormCapture.record({
+          capturedAt: new Date().toISOString(),
+          captureTrigger: 'ACTIVE_ROTATION_PIN_SAMPLE',
+          alertId: pin.alertId,
+          event: pin.eventName,
+          alertSentAt: alert.sent || '',
+          rotationType: pin.pinType || 'unknown',
+          threatLevel: pin.threatLevel || 'unknown',
+          rotationSignalSource: 'DAISY classification of NWS alert text',
+          isObserved: Boolean(pin.isObserved),
+          predictedTornadoConfidence: alert.predictedTornadoConfidence ?? '',
+          hasVelocityCouplet: Boolean(alert.velocityCoupletPersistentShear),
+          hasHookEcho: Boolean(alert.hookEchoEvolutionDetected),
+          hasTDS: Boolean(alert.tornadoDebrisSignatureTDS),
+          hasConvectiveIntensification: Boolean(alert.convectiveIntensificationDetected),
+          stormPinLat: pin.lat,
+          stormPinLon: pin.lon,
+          stormCoreLat: alert.stormCoreLat ?? '',
+          stormCoreLon: alert.stormCoreLon ?? '',
+          ...mcdRecord,
+          areaDesc: pin.areaDesc,
+          stationId: station.stationId,
+          stationName: station.stationName,
+          stationType: station.stationType,
+          observationTimestamp,
+          temperatureF: cToF(observation?.temperature) ?? '',
+          dewPointF: cToF(observation?.dewpoint) ?? '',
+          barometricPressureInHg: pressureInHg ?? '',
+          pressureDeltaPreviousSampleInHg: pressureDeltaPreviousSampleInHg ?? '',
+          windSpeedMph: mpsToMph(observation?.windSpeed) ?? '',
+          windGustMph: mpsToMph(observation?.windGust) ?? '',
+          windDirectionDeg: latestValue(observation?.windDirection) ?? '',
+          observationDescription: observation?.textDescription || '',
+          sampleError: observationError,
+        });
+      } catch (error) {
+        console.warn('[Storm Capture] Unable to sample active storm pin', pin.alertId, error);
+        if (!cancelled) {
+          stormCapture.record({
+            capturedAt: new Date().toISOString(),
+            captureTrigger: 'ACTIVE_ROTATION_PIN_SAMPLE',
+            alertId: pin.alertId,
+            event: pin.eventName,
+            rotationType: pin.pinType || 'unknown',
+            threatLevel: pin.threatLevel || 'unknown',
+            rotationSignalSource: 'DAISY classification of NWS alert text',
+            isObserved: Boolean(pin.isObserved),
+            alertSentAt: alert.sent || '',
+            predictedTornadoConfidence: alert.predictedTornadoConfidence ?? '',
+            hasVelocityCouplet: Boolean(alert.velocityCoupletPersistentShear),
+            hasHookEcho: Boolean(alert.hookEchoEvolutionDetected),
+            hasTDS: Boolean(alert.tornadoDebrisSignatureTDS),
+            hasConvectiveIntensification: Boolean(alert.convectiveIntensificationDetected),
+            stormPinLat: pin.lat,
+            stormPinLon: pin.lon,
+            stormCoreLat: alert.stormCoreLat ?? '',
+            stormCoreLon: alert.stormCoreLon ?? '',
+            ...mcdRecord,
+            areaDesc: pin.areaDesc,
+            stationId: '',
+            stationName: '',
+            observationTimestamp: '',
+            sampleError: error instanceof Error ? error.message : String(error),
+          });
+        }
+      } finally {
+        stormStationRequestsRef.current.delete(pin.alertId);
+      }
+    };
+
+    const sampleActivePins = () => {
+      void Promise.all(latestRotationPinsRef.current.map(capturePin));
+    };
+
+    sampleActivePins();
+    const sampleInterval = window.setInterval(sampleActivePins, 60000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(sampleInterval);
+    };
+  }, [armed]);
 
   // User notifications toast system (replacing iframe-blocked alert popups)
   const [notificationToast, setNotificationToast] = useState<{ message: string; type: 'error' | 'success' | 'info' } | null>(null);
@@ -973,6 +1214,7 @@ function App() {
     pointDirectHitIdsRef.current = new Set();
     void fetch(pointUrl, {
       headers,
+      cache: 'no-store',
       signal: AbortSignal.timeout(5000),
     })
       .then(async (ptRes) => {
@@ -995,6 +1237,7 @@ function App() {
     try {
       const res = await fetch(nwsUrl, {
         headers,
+        cache: 'no-store',
         signal: AbortSignal.timeout(15000),
       });
       
@@ -1751,6 +1994,7 @@ function App() {
           const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${centroid.lat.toFixed(4)}&lon=${centroid.lon.toFixed(4)}&zoom=16&addressdetails=1`;
           const res = await fetch(url, {
             headers: { 'User-Agent': 'DAISY-Emergency-System/1.0 (contact: cerberus@c0dejunky.com)' },
+            cache: 'no-store',
           });
           if (res.ok) {
             const data = await res.json();
@@ -1794,7 +2038,7 @@ function App() {
     let apiDiscussions: MesoscaleDiscussion[] = [];
 
     try {
-      const res = await fetch('https://api.weather.gov/products/types/SWO', { headers });
+      const res = await fetch('https://api.weather.gov/products/types/SWO', { headers, cache: 'no-store' });
 
       logNetworkRequest({
         service: 'NWS',
@@ -1824,7 +2068,7 @@ function App() {
         const fetched = await Promise.all(
           topProducts.map(async (prod: any) => {
             try {
-              const prodRes = await fetch(`https://api.weather.gov/products/${prod.id}`, { headers });
+              const prodRes = await fetch(`https://api.weather.gov/products/${prod.id}`, { headers, cache: 'no-store' });
               if (!prodRes.ok) return null;
               const fullProd = await prodRes.json();
               if (!fullProd.productText) return null;
@@ -1852,7 +2096,7 @@ function App() {
     // Fallback to official NOAA SPC Mesoscale Discussion RSS XML if NWS SWO returned empty
     if (apiDiscussions.length === 0) {
       try {
-        const rssRes = await fetch('https://www.spc.noaa.gov/products/spcmdrss.xml');
+        const rssRes = await fetch('https://www.spc.noaa.gov/products/spcmdrss.xml', { cache: 'no-store' });
         if (rssRes.ok) {
           const xmlText = await rssRes.text();
           const parser = new DOMParser();
@@ -1910,6 +2154,7 @@ function App() {
       let res = await fetch(url, {
         method: 'POST',
         headers: reqHeaders,
+        cache: 'no-store',
         body: JSON.stringify(body)
       });
 
@@ -1934,6 +2179,7 @@ function App() {
         res = await fetch(url, {
           method: 'POST',
           headers: reqHeaders,
+          cache: 'no-store',
           body: JSON.stringify(body)
         });
       }
@@ -2117,7 +2363,7 @@ function App() {
 
       if (!forecastUrl) {
         const pointsUrl = `https://api.weather.gov/points/${lat.toFixed(4)},${lon.toFixed(4)}`;
-        const ptRes = await fetch(pointsUrl, { headers });
+        const ptRes = await fetch(pointsUrl, { headers, cache: 'no-store' });
 
         logNetworkRequest({
           service: 'NWS',
@@ -2139,7 +2385,7 @@ function App() {
 
       if (!forecastUrl) return null;
 
-      const fcRes = await fetch(forecastUrl, { headers });
+      const fcRes = await fetch(forecastUrl, { headers, cache: 'no-store' });
       logNetworkRequest({
         service: 'NWS',
         url: forecastUrl,
@@ -2213,7 +2459,7 @@ function App() {
         const headers = {
           'User-Agent': '(DAISY Storm Tracker App, cerberus@c0dejunky.com)'
         };
-        const ptRes = await fetch(pointsUrl, { headers });
+        const ptRes = await fetch(pointsUrl, { headers, cache: 'no-store' });
         
         logNetworkRequest({
           service: 'NWS',
@@ -2231,7 +2477,7 @@ function App() {
         if (!stationsUrl) return;
 
         // Step B: Grab nearest weather station identity (if not cached)
-        const stationRes = await fetch(stationsUrl, { headers });
+        const stationRes = await fetch(stationsUrl, { headers, cache: 'no-store' });
         
         logNetworkRequest({
           service: 'NWS',
@@ -2264,7 +2510,7 @@ function App() {
       const obsHeaders = {
         'User-Agent': '(DAISY Storm Tracker App, cerberus@c0dejunky.com)'
       };
-      const obsRes = await fetch(obsUrl, { headers: obsHeaders });
+      const obsRes = await fetch(obsUrl, { headers: obsHeaders, cache: 'no-store' });
       
       logNetworkRequest({
         service: 'NWS',
@@ -2306,7 +2552,7 @@ function App() {
       // Fetch recent observations list for exact barometric historical trends (no seeding, real data only)
       try {
         const histUrl = `https://api.weather.gov/stations/${stationId}/observations?limit=12`;
-        const histRes = await fetch(histUrl, { headers: obsHeaders });
+        const histRes = await fetch(histUrl, { headers: obsHeaders, cache: 'no-store' });
         logNetworkRequest({
           service: 'NWS',
           url: histUrl,
@@ -2399,6 +2645,7 @@ function App() {
       const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(cleanedQuery)}&countrycodes=us&addressdetails=1&limit=1`;
       const res = await fetch(url, {
         headers: { 'User-Agent': 'DAISY-Emergency-System/1.0 (contact: cerberus@c0dejunky.com)' },
+        cache: 'no-store',
       });
 
       if (!res.ok) throw new Error('Geocoding request failed');
@@ -2463,6 +2710,7 @@ function App() {
       const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${roundedLat}&lon=${roundedLon}&zoom=14&addressdetails=1`;
       const res = await fetch(url, {
         headers: { 'User-Agent': 'DAISY-Emergency-System/1.0 (contact: cerberus@c0dejunky.com)' },
+        cache: 'no-store',
       });
       if (res.ok) {
         const data = await res.json();
@@ -2496,6 +2744,7 @@ function App() {
       const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${roundedLat}&lon=${roundedLon}&zoom=14&addressdetails=1`;
       const res = await fetch(url, {
         headers: { 'User-Agent': 'DAISY-Emergency-System/1.0 (contact: cerberus@c0dejunky.com)' },
+        cache: 'no-store',
       });
       if (res.ok) {
         const data = await res.json();
@@ -2532,6 +2781,7 @@ function App() {
             const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&addressdetails=1`;
             const response = await fetch(url, {
               headers: { 'User-Agent': 'DAISY-Emergency-System/1.0 (contact: cerberus@c0dejunky.com)' },
+              cache: 'no-store',
             });
             if (response.ok) {
               const data = await response.json();
@@ -2649,21 +2899,21 @@ function App() {
     }
   };
 
-  // Focus Trajectory centered over matching alert
+  // Pan the map to the storm without changing the monitored location or its telemetry source.
   const handleFocusTrajectory = (alert: NWSAlert) => {
-    if (alert.geometry && alert.geometry.coordinates) {
+    let focus = alert.stormCoreLat !== undefined && alert.stormCoreLon !== undefined
+      ? { lat: alert.stormCoreLat, lon: alert.stormCoreLon }
+      : null;
+    if (!focus && alert.geometry?.coordinates) {
       try {
-        const centroid = getGeometryCentroid(alert.geometry.coordinates);
-        if (centroid) {
-          setCurrentLat(centroid.lat);
-          setCurrentLon(centroid.lon);
-          // switch map overlay to radar automatically
-          setMapMode('radar');
-        }
+        focus = getGeometryCentroid(alert.geometry.coordinates);
       } catch (e) {
         console.warn('Error focusing trajectory centroid:', e);
       }
     }
+    if (!focus) return;
+    setMapFocusTarget({ ...focus, requestId: Date.now() });
+    setMapMode('radar');
   };
 
   // Only flash the screen and display the critical warning banner when an active NWS alert (not a Watch)
@@ -3185,6 +3435,7 @@ function App() {
               <RadarMap
                 userLat={currentLat}
                 userLon={currentLon}
+                focusTarget={mapFocusTarget}
                 assets={assets}
                 alerts={alerts}
                 activeThreats={alerts.filter((a) => a.threatLevel === 'High' || a.threatLevel === 'Extreme')}
