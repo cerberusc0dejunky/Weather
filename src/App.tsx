@@ -3386,6 +3386,28 @@ function App() {
                       windGust={telemetry?.windGust ?? windyPointTelemetry?.gust}
                       {...({ windDirection: telemetry?.windDirection } as any)}
                     />
+                    <div className="flex flex-col gap-2">
+                      <WindGauge
+                        windSpeed={telemetry?.windSpeed}
+                        windGust={telemetry?.windGust}
+                      />
+                      <div
+                        className="w-full border border-cyan-500/20 rounded-xl bg-cyan-500/5 dark:bg-cyan-500/5 px-3 py-2.5 flex items-center justify-between gap-3"
+                        title="Environmental wind vector change from near the surface to approximately 5.5 km. This is not downdraft speed."
+                      >
+                        <div>
+                          <span className="block text-[9px] font-black uppercase tracking-wider text-cyan-700 dark:text-cyan-300">
+                            0–6 km Environmental Wind Shear
+                          </span>
+                          <span className="block text-[8px] text-slate-500 dark:text-slate-400">
+                            Wind change with height · not downdraft speed
+                          </span>
+                        </div>
+                        <span className="shrink-0 font-mono text-lg font-black text-cyan-700 dark:text-cyan-300">
+                          {soundingMetrics ? `${soundingMetrics.bulkShear06kmMph} mph` : 'N/A'}
+                        </span>
+                      </div>
+                    </div>
                     <Suspense
                       fallback={
                         <div className="mt-4 h-48 border border-slate-200 dark:border-slate-800/80 p-4 rounded-2xl bg-slate-50/50 dark:bg-slate-950/40 flex items-center justify-center text-[10px] font-mono uppercase text-slate-500">

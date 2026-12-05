@@ -166,12 +166,14 @@ export default function WindGauge({ windSpeed, windGust }: WindGaugeProps) {
           </text>
         </svg>
 
-        {/* Legend overlays */}
-        <div className="absolute left-1 bottom-1 text-[8px] font-black uppercase text-cyan-600 dark:text-neon-aqua flex items-center gap-1 font-sans">
+      </div>
+
+      <div className="w-full max-w-[240px] -mt-1 flex items-center justify-between gap-3 text-[7px] font-black uppercase font-sans">
+        <div className="text-cyan-600 dark:text-neon-aqua flex items-center gap-1">
           <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 dark:bg-neon-aqua" />
           Sustained: {speed}
         </div>
-        <div className="absolute right-1 bottom-1 text-[8px] font-black uppercase text-rose-500 dark:text-neon-pink flex items-center gap-1 font-sans">
+        <div className="text-rose-500 dark:text-neon-pink flex items-center gap-1">
           <span className="w-1.5 h-1.5 rounded-full bg-rose-500 dark:bg-neon-pink" />
           Peak Gust: {gust || '--'}
         </div>
