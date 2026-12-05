@@ -370,33 +370,17 @@ function translateAlertsToRotationPins(activeAlerts: NWSAlert[]): RotationPin[] 
 }
 
 function App() {
-  // Main State Configuration (Persisted locally on user's device only)
-  const [armed, setArmed] = useState<boolean>(() => {
-    return localStorage.getItem('daisy-armed') === 'true';
-  });
+  // All user-specific configuration stays in memory for this browser session only.
+  const [armed, setArmed] = useState<boolean>(false);
   const [showLocationModal, setShowLocationModal] = useState<boolean>(false);
   const [isActivating, setIsActivating] = useState<boolean>(false);
-  const [showTermsModal, setShowTermsModal] = useState<boolean>(() => {
-    return localStorage.getItem('daisy-terms-agreed') !== 'true';
-  });
+  const [showTermsModal, setShowTermsModal] = useState<boolean>(true);
   const [locationError, setLocationError] = useState<string | null>(null);
-  const [termsAgreed, setTermsAgreed] = useState<boolean>(() => {
-    return localStorage.getItem('daisy-terms-agreed') === 'true';
-  });
-
-  useEffect(() => {
-    if (termsAgreed) {
-      localStorage.setItem('daisy-terms-agreed', 'true');
-    }
-  }, [termsAgreed]);
+  const [termsAgreed, setTermsAgreed] = useState<boolean>(false);
   
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = localStorage.getItem('daisy-theme');
-    return saved === 'light' ? 'light' : 'dark';
-  });
+  const [theme, setTheme] = useState<'light' | 'dark'>('dark');
 
   useEffect(() => {
-    localStorage.setItem('daisy-theme', theme);
     if (theme === 'dark') {
       document.documentElement.classList.add('dark');
     } else {
@@ -404,20 +388,14 @@ function App() {
     }
   }, [theme]);
   
-  // Locations monitored (safe houses, business hubs) - default to Fort Smith, AR coordinates on empty
-  const [assets, setAssets] = useState<LocationAsset[]>(() => {
-    const raw = localStorage.getItem('daisy-assets');
-    return raw ? JSON.parse(raw) : [];
-  });
+  // Monitored locations are never restored after a page reload.
+  const [assets, setAssets] = useState<LocationAsset[]>([]);
 
   const [alerts, setAlerts] = useState<NWSAlert[]>([]);
   const [showHeadedTowardsOnly, setShowHeadedTowardsOnly] = useState<boolean>(false);
   const [stormCoreAddresses, setStormCoreAddresses] = useState<Record<string, string>>({});
   const stormCoreCacheRef = useRef<Record<string, string>>({});
-  const [alertHistory, setAlertHistory] = useState<ResolvedAlert[]>(() => {
-    const raw = localStorage.getItem('daisy-alert-history');
-    return raw ? JSON.parse(raw) : [];
-  });
+  const [alertHistory, setAlertHistory] = useState<ResolvedAlert[]>([]);
 
   const addAlertsToHistory = (resolvedAlerts: NWSAlert[]) => {
     if (resolvedAlerts.length === 0) return;
@@ -438,7 +416,6 @@ function App() {
       );
 
       const sliced = uniqueCombined.slice(0, 10);
-      localStorage.setItem('daisy-alert-history', JSON.stringify(sliced));
       return sliced;
     });
   };
@@ -462,61 +439,22 @@ function App() {
   const [pressureHistory, setPressureHistory] = useState<{ time: string; pressure: number }[]>([]);
   const [capeHistory, setCapeHistory] = useState<{ time: string; timestamp: number; cape: number; isForecast?: boolean }[]>([]);
 
-  const [currentLat, setCurrentLat] = useState<number>(() => {
-    const saved = localStorage.getItem('daisy-user-lat');
-    const parsed = saved ? parseFloat(saved) : NaN;
-    return !isNaN(parsed) ? parsed : 29.5958;
-  });
-  const [currentLon, setCurrentLon] = useState<number>(() => {
-    const saved = localStorage.getItem('daisy-user-lon');
-    const parsed = saved ? parseFloat(saved) : NaN;
-    return !isNaN(parsed) ? parsed : -90.7195;
-  });
+  const [currentLat, setCurrentLat] = useState<number>(29.5958);
+  const [currentLon, setCurrentLon] = useState<number>(-90.7195);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searching, setSearching] = useState<boolean>(false);
   
   const [syncStatus, setSyncStatus] = useState<string>('Disarmed');
   const [connectionOnline, setConnectionOnline] = useState<boolean>(navigator.onLine);
   
-  // Settings persisted in localStorage
-  const [settings, setSettings] = useState<SystemSettings>(() => {
-    try {
-      const saved = localStorage.getItem('daisy-settings');
-      if (saved) {
-        return {
-          audio: true,
-          vibrate: true,
-          flash: true,
-          monitorRadius: 25,
-          highContrast: false,
-          browserAlerts: false,
-          ...JSON.parse(saved),
-        };
-      }
-    } catch {}
-    return {
-      audio: true,
-      vibrate: true,
-      flash: true,
-      monitorRadius: 25,
-      highContrast: false,
-      browserAlerts: false,
-    };
+  const [settings, setSettings] = useState<SystemSettings>({
+    audio: true,
+    vibrate: true,
+    flash: true,
+    monitorRadius: 25,
+    highContrast: false,
+    browserAlerts: false,
   });
-
-  // Persist user coordinates, armed state, and settings strictly in localStorage
-  useEffect(() => {
-    localStorage.setItem('daisy-user-lat', String(currentLat));
-    localStorage.setItem('daisy-user-lon', String(currentLon));
-  }, [currentLat, currentLon]);
-
-  useEffect(() => {
-    localStorage.setItem('daisy-armed', String(armed));
-  }, [armed]);
-
-  useEffect(() => {
-    localStorage.setItem('daisy-settings', JSON.stringify(settings));
-  }, [settings]);
 
   // Request Screen Wake Lock when armed on supported mobile/desktop devices
   useEffect(() => {
@@ -556,8 +494,8 @@ function App() {
   }, [currentLat, currentLon, telemetry, windyPointTelemetry]);
 
   // Custom user-managed API keys
-  const [customPointKey, setCustomPointKey] = useState<string>(() => localStorage.getItem('daisy-windy-point-key') || '');
-  const [customMapKey, setCustomMapKey] = useState<string>(() => localStorage.getItem('daisy-windy-map-key') || '');
+  const [customPointKey, setCustomPointKey] = useState<string>('');
+  const [customMapKey, setCustomMapKey] = useState<string>('');
 
 
   // Network logs for diagnostics and troubleshooting
@@ -699,11 +637,6 @@ function App() {
 
   // Centroid tracking for warning polygon shrinkage and velocity vector calculation
   const alertsCentroidsHistoryRef = useRef<Record<string, { lat: number; lon: number; timestamp: number }>>({});
-
-  // Restore/Sync stored assets
-  useEffect(() => {
-    localStorage.setItem('daisy-assets', JSON.stringify(assets));
-  }, [assets]);
 
   // Sync online connection state
   useEffect(() => {
@@ -1023,6 +956,7 @@ function App() {
 
   const rawNwsFeaturesRef = useRef<any[]>([]);
   const pointDirectHitIdsRef = useRef<Set<string>>(new Set());
+  const pointLookupRequestRef = useRef(0);
 
   // Core NWS Alert Acquisition Engine (Layer 1 The Alarm)
   const fetchNationalAlerts = async () => {
@@ -1035,11 +969,34 @@ function App() {
       'Accept': 'application/geo+json'
     };
 
+    const pointLookupRequest = ++pointLookupRequestRef.current;
+    pointDirectHitIdsRef.current = new Set();
+    void fetch(pointUrl, {
+      headers,
+      signal: AbortSignal.timeout(5000),
+    })
+      .then(async (ptRes) => {
+        if (!ptRes.ok) return;
+        const ptPayload = await ptRes.json();
+        if (pointLookupRequest !== pointLookupRequestRef.current) return;
+
+        const ptFeatures = ptPayload.features || [];
+        pointDirectHitIdsRef.current = new Set(
+          ptFeatures.map((f: any) => f.properties?.id || f.id).filter(Boolean)
+        );
+        if (rawNwsFeaturesRef.current.length > 0) {
+          processNWSFeatures(rawNwsFeaturesRef.current);
+        }
+      })
+      .catch(() => {
+        // Location matching is supplemental; never let it hold up the main alert feed.
+      });
+
     try {
-      const [res, ptRes] = await Promise.all([
-        fetch(nwsUrl, { headers }),
-        fetch(pointUrl, { headers }).catch(() => null),
-      ]);
+      const res = await fetch(nwsUrl, {
+        headers,
+        signal: AbortSignal.timeout(15000),
+      });
       
       logNetworkRequest({
         service: 'NWS',
@@ -1052,18 +1009,6 @@ function App() {
 
       if (!res.ok) throw new Error(`API Error: ${res.status}`);
 
-      if (ptRes && ptRes.ok) {
-        try {
-          const ptPayload = await ptRes.json();
-          const ptFeatures = ptPayload.features || [];
-          pointDirectHitIdsRef.current = new Set(
-            ptFeatures.map((f: any) => f.properties?.id || f.id).filter(Boolean)
-          );
-        } catch {
-          // Ignore point parse error
-        }
-      }
-      
       const payload = await res.json();
       const features = payload.features || [];
       rawNwsFeaturesRef.current = features;
@@ -1936,7 +1881,7 @@ function App() {
 
   // High-Resolution Predictive Windy Point Forecast API Query
   const fetchWindyPointTelemetry = async (lat: number, lon: number) => {
-    const rawKey = (customPointKey || localStorage.getItem('daisy-windy-point-key') || (import.meta as any).env?.VITE_WINDY_POINT_KEY);
+    const rawKey = (customPointKey || (import.meta as any).env?.VITE_WINDY_POINT_KEY);
     const windyPointKey = typeof rawKey === 'string' ? rawKey.trim() : '';
 
     if (!windyPointKey || windyPointKey === '') {
@@ -2093,17 +2038,7 @@ function App() {
 
         // Construct 6-Hour CAPE Index History and dynamic model curve
         const currentCape = capeVal !== undefined ? Math.round(capeVal) : 0;
-        const latLonKey = `daisy-cape-history-${lat.toFixed(2)}_${lon.toFixed(2)}`;
-        
         let storedPoints: { time: string; timestamp: number; cape: number; isForecast?: boolean }[] = [];
-        try {
-          const storedHistoryRaw = localStorage.getItem(latLonKey);
-          if (storedHistoryRaw) {
-            storedPoints = JSON.parse(storedHistoryRaw);
-          }
-        } catch (e) {
-          console.warn('LocalStorage CAPE parse error', e);
-        }
         
         const sixHoursAgo = nowMs - 6 * 3600 * 1000;
         storedPoints = storedPoints.filter(p => p.timestamp >= sixHoursAgo && p.timestamp <= nowMs);
@@ -2117,9 +2052,6 @@ function App() {
             cape: currentCape,
           });
           storedPoints = storedPoints.filter(p => p.timestamp >= sixHoursAgo);
-          try {
-            localStorage.setItem(latLonKey, JSON.stringify(storedPoints));
-          } catch(e) {}
         }
         
         if (storedPoints.length < 6) {
@@ -2669,13 +2601,11 @@ function App() {
 
   const handleClearAlertHistory = () => {
     setAlertHistory([]);
-    localStorage.removeItem('daisy-alert-history');
   };
 
   const handleRemoveAlertHistoryItem = (id: string) => {
     setAlertHistory((prev) => {
       const updated = prev.filter((item) => item.id !== id);
-      localStorage.setItem('daisy-alert-history', JSON.stringify(updated));
       return updated;
     });
   };
@@ -2842,7 +2772,7 @@ function App() {
                   <strong>Mandatory Geolocation Services:</strong> In order to provide active tracking and alerting of tornadoes and severe atmospheric events relative to your Safe Houses, D.A.I.S.Y. requires access to your physical geolocation context. Permission to use your geolocation is required to go any further.
                 </p>
                 <p className="text-[11px] leading-relaxed">
-                  <strong>Strict Local-Only Personal Storage:</strong> Your GPS coordinates and pinned Safe Houses are saved exclusively in your own device's <code>localStorage</code> so they persist when you install the app to your phone or computer. Your personal location is never transmitted to external databases or spreadsheets.
+                  <strong>Session-Only Personal Data:</strong> Your GPS location, pinned Safe Houses, settings, and alert history stay in memory for this session and are cleared when you reload or close the app. Coordinates are sent from your browser to the weather and map services needed to provide forecasts and alerts; D.A.I.S.Y. does not save them.
                 </p>
                 <p className="text-[11px] leading-relaxed">
                   <strong>Anonymous Storm & Mesoscale Telemetry:</strong> When radar rotation or SPC Mesoscale Discussions are detected, only anonymous storm polygon centroids, public airport ASOS station IDs, and SPC <code>LAT...LON</code> watch corridors are logged for meteorological correlation.
@@ -2947,14 +2877,14 @@ function App() {
             </button>
           )}
 
-          {/* Secure Client Sandbox Disclaimers & Local Device Storage Information */}
+          {/* Session-only data and privacy information */}
           <div className="mt-8 max-w-md border border-slate-800 bg-slate-900/60 backdrop-blur-md rounded-2xl p-5 text-left text-xs text-slate-600 space-y-3 shadow-[0_4px_20px_rgba(0,0,0,0.4)]">
             <div className="flex items-start gap-3">
               <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
               <div>
                 <h2 className="font-bold text-slate-200 text-xs uppercase tracking-wide">Zero-PII Data Protection</h2>
                 <p className="mt-0.5 leading-relaxed text-[11px] text-slate-400">
-                  D.A.I.S.Y. stores your GPS coordinates, monitored Safe Houses, and alert preferences strictly inside your device's local browser storage (<code>localStorage</code>). Your personal coordinates are never transmitted externally.
+                  GPS coordinates, monitored Safe Houses, and alert preferences stay in memory for this session only. Reloading clears them. Coordinates are sent to the weather and map services used to provide the app's features; D.A.I.S.Y. does not retain them.
                 </p>
               </div>
             </div>

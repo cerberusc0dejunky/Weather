@@ -252,7 +252,7 @@ export default function RadarMap({
 
   // Monitor script presence on mount
   useEffect(() => {
-    const windyKey = customMapKey || localStorage.getItem('daisy-windy-map-key') || (import.meta as any).env?.VITE_WINDY_MAP_KEY;
+    const windyKey = customMapKey || (import.meta as any).env?.VITE_WINDY_MAP_KEY;
     if (!windyKey || (window as any).__daisyWindyAuthFailed) {
       console.warn('[RadarMap] Windy API key missing or domain-restricted. Instantly falling back to Leaflet + NEXRAD failsafe map.');
       setInitError(true);
@@ -365,7 +365,7 @@ export default function RadarMap({
     }, 3500);
 
     try {
-      const windyKey = customMapKey || localStorage.getItem('daisy-windy-map-key') || (import.meta as any).env?.VITE_WINDY_MAP_KEY;
+      const windyKey = customMapKey || (import.meta as any).env?.VITE_WINDY_MAP_KEY;
       const options = {
         key: windyKey,
         lat: userLat,
