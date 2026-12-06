@@ -185,7 +185,7 @@ export async function fetchLocalSoundingMetrics(
       `&hourly=cape,convective_inhibition,wind_speed_10m,wind_direction_10m,wind_speed_80m,wind_direction_80m,wind_speed_850hPa,wind_direction_850hPa,wind_speed_500hPa,wind_direction_500hPa` +
       `&wind_speed_unit=ms&forecast_days=1`;
 
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       const current = data.current || {};

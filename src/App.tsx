@@ -3003,8 +3003,9 @@ function App() {
 
       {/* Terms & Conditions Pop-Up Modal */}
       {showTermsModal && (
-        <div className="fixed inset-0 bg-slate-950/95 backdrop-blur-md z-[350] flex items-center justify-center p-6" id="terms-modal">
-          <div className="bg-slate-900 border-2 border-neon-aqua rounded-3xl p-8 max-w-md w-full shadow-[0_0_25px_rgba(0,255,255,0.4)] transition-all duration-300 text-center text-white">
+        <div className="fixed inset-0 bg-slate-950/95 backdrop-blur-md z-[350] overflow-y-auto overscroll-contain p-4 sm:p-6" id="terms-modal">
+          <div className="min-h-full flex items-start sm:items-center justify-center">
+            <div className="my-0 sm:my-4 bg-slate-900 border-2 border-neon-aqua rounded-3xl p-8 max-w-md w-full max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-[0_0_25px_rgba(0,255,255,0.4)] transition-all duration-300 text-center text-white">
             <div className="w-16 h-16 bg-slate-950 border border-neon-pink rounded-full flex items-center justify-center mx-auto mb-6 shadow-[0_0_15px_rgba(255,105,180,0.4)]">
               <ShieldCheck className="w-8 h-8 text-neon-pink" />
             </div>
@@ -3079,6 +3080,7 @@ function App() {
                   'Accept & Proceed'
                 )}
               </button>
+            </div>
             </div>
           </div>
         </div>

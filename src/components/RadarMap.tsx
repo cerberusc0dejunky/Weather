@@ -3,6 +3,7 @@ import { LocationAsset, NWSAlert, MesoscaleDiscussion, RotationPin } from '../ty
 import { getDistance, getBearing, getGeometryCentroid, getMemoizedMinPolygonDistance } from '../utils/geoUtils';
 import { Compass, Eye, Shield, MapPin, Layers, RefreshCcw, Globe, CloudRain, Wind, Search, Navigation, Info } from 'lucide-react';
 import { useWindyFailsafe } from '../utils/useWindyFailsafe';
+import { getWindyOverlayForMapMode } from '../utils/windyOverlay.mjs';
 
 // Helper to convert cardinal directions or degrees into azimuth bearing degrees
 function getDegreesFromDirection(dirStr: string): number | null {
@@ -392,7 +393,7 @@ export default function RadarMap({
         }
 
         // Sync initial map overlay mode
-        store.set('overlay', mapMode);
+        store.set('overlay', getWindyOverlayForMapMode(mapMode));
 
         lastSetCoordinatesRef.current = { lat: userLat, lon: userLon };
 
@@ -421,7 +422,7 @@ export default function RadarMap({
     console.log(`[RadarMap Monitor] mapMode state transition triggered. Target mode: "${mapMode}"`);
     if (windyStoreRef.current) {
       try {
-        windyStoreRef.current.set('overlay', mapMode);
+        windyStoreRef.current.set('overlay', getWindyOverlayForMapMode(mapMode));
         const currentOverlayValue = windyStoreRef.current.get('overlay');
         console.log(`[RadarMap Monitor - Windy Live Sync] Method call 'store.set("overlay", "${mapMode}")' executed. Active Windy overlay store value is currently verified as: "${currentOverlayValue}"`);
       } catch (err) {

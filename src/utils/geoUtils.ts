@@ -1,3 +1,5 @@
+import { shouldLogMissingTrajectoryWarning } from './trajectoryDiagnostics.mjs';
+
 export function getDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 3958.8; // Radius of Earth in miles
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -553,13 +555,6 @@ export function parseStormTrajectory(
   const text = fullText || "";
   const eventType = eventName || "";
 
-  // Define convective events where a tracking vector is expected
-  const vectorExpectedEvents = [
-    "Tornado Warning",
-    "Severe Thunderstorm Warning",
-    "Special Marine Warning"
-  ];
-
   // Standard NWS vector pattern match (e.g., "MOVING NORTHEAST AT 35 MPH") supporting hyphenated directions and knots
   const vectorRegex = /MOVING\s+(?:TO\s+THE\s+)?([0-9A-Z-\s]+?)\s+AT\s+(\d+)\s*(MPH|KT|KTS|KNOTS|KNOT)/i;
   const match = text.match(vectorRegex);
@@ -590,12 +585,8 @@ export function parseStormTrajectory(
   }
 
   // If no match is found, check if we actually expected one for this event type
-  const isConvectiveWarning = vectorExpectedEvents.some(evt => 
-    eventType.toLowerCase().includes(evt.toLowerCase())
-  );
-
-  if (isConvectiveWarning) {
-    // Only log an actual tracking failure if the event type is supposed to have a vector
+  if (shouldLogMissingTrajectoryWarning(eventType, text)) {
+    // Don't report parse noise for non-tracking or exit/expired update text.
     console.warn(
       `[NWS TRAJECTORY PARSING FAIL] Expected vector pattern but failed to match regex. ` +
       `Event: "${eventType}". Substring context: "${text.substring(0, 60).replace(/\n/g, ' ')}..."`
