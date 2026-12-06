@@ -50,7 +50,7 @@ import React, { Suspense } from 'react';
 const GeolocationModal = React.lazy(() => import('./components/GeolocationModal'));
 const RadarMap = React.lazy(() => import('./components/RadarMap'));
 const AlertHistory = React.lazy(() => import('./components/AlertHistory'));
-const CapeHistoryChart = React.lazy(() => import('./components/CapeHistoryChart'));
+const WindRoseHistory = React.lazy(() => import('./components/WindRoseHistory'));
 
 declare global {
   interface Window {
@@ -457,6 +457,7 @@ function App() {
   const [windyPointLoading, setWindyPointLoading] = useState<boolean>(false);
   const [mapMode, setMapMode] = useState<'radar' | 'wind'>('radar');
   const [pressureHistory, setPressureHistory] = useState<{ time: string; pressure: number }[]>([]);
+  const [windHistory, setWindHistory] = useState<{ timestamp: number; speedMph: number; directionDeg: number }[]>([]);
   const [capeHistory, setCapeHistory] = useState<{ time: string; timestamp: number; cape: number; isForecast?: boolean }[]>([]);
 
   const [currentLat, setCurrentLat] = useState<number>(29.5958);
@@ -2565,6 +2566,17 @@ function App() {
         if (histRes.ok) {
           const histData = await histRes.json();
           const features = histData.features || [];
+          const observedWinds = features.flatMap((f: any) => {
+            const p = f.properties || {};
+            const timestamp = p.timestamp ? new Date(p.timestamp).getTime() : NaN;
+            const speedMps = p.windSpeed?.value;
+            const directionDeg = p.windDirection?.value;
+            if (!Number.isFinite(timestamp) || typeof speedMps !== 'number' || typeof directionDeg !== 'number') return [];
+            const speedMph = speedMps * 2.23694;
+            if (!Number.isFinite(speedMph) || speedMph < 0 || speedMph > 250) return [];
+            return [{ timestamp, speedMph, directionDeg }];
+          }).sort((a: any, b: any) => a.timestamp - b.timestamp);
+          setWindHistory(observedWinds);
           const pts = features
             .map((f: any) => {
               const p = f.properties || {};
@@ -3659,15 +3671,15 @@ function App() {
                     <Suspense
                       fallback={
                         <div className="mt-4 h-48 border border-slate-200 dark:border-slate-800/80 p-4 rounded-2xl bg-slate-50/50 dark:bg-slate-950/40 flex items-center justify-center text-[10px] font-mono uppercase text-slate-500">
-                          Loading CAPE History...
+                          Loading wind and CAPE history...
                         </div>
                       }
                     >
-                      <CapeHistoryChart
-                        history={capeHistory}
-                        currentCape={windyPointTelemetry?.cape ?? 0}
+                      <WindRoseHistory
+                        windHistory={windHistory}
+                        capeHistory={capeHistory}
+                        currentCape={windyPointTelemetry?.cape}
                         loading={windyPointLoading}
-                        {...({ data: capeHistory } as any)}
                       />
                     </Suspense>
                   </div>
